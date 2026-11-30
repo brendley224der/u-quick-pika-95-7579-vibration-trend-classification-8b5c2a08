@@ -23,7 +23,8 @@ and noise become additive):
 2. Insufficient data. Rules A/B of the brief, counted on active readings
    (glitches count): fewer than 15 active readings, or an active span under
    14 days.
-3. Glitches. An isolated reading far above both neighbours is dropped.
+3. Glitches. An isolated reading far above both neighbours is dropped,
+   including at the ends (compared against its two nearest neighbours).
 4. Smoothing. Centred rolling medians (window 7 for detection, 11 for
    baseline statistics) suppress cycles, noise and restart transients
    (which decay back to baseline within a few readings).
@@ -100,6 +101,10 @@ def split_low_cluster(vals):
 
 def classify(t, v):
     n = len(t)
+    # Degenerate input can never be judged: too few readings, or the two
+    # arrays disagree, is insufficient_data rather than a crash.
+    if n < 2 or len(v) != n:
+        return "insufficient_data", None
     y = [math.log10(x) for x in v]
     # ---- floor detection ----
     floor_thr = None
@@ -128,6 +133,14 @@ def classify(t, v):
     for k in range(1, len(active) - 1):
         if ya[k] - max(ya[k - 1], ya[k + 1]) > 0.35 and abs(ya[k - 1] - ya[k + 1]) < 0.25:
             keep[k] = False
+    # endpoints: a glitch at the first or last reading is judged against
+    # its two nearest neighbours (a genuine step or rise at the edge is
+    # never far above both of them, so it is kept).
+    if len(active) >= 3:
+        if ya[0] - max(ya[1], ya[2]) > 0.35 and abs(ya[1] - ya[2]) < 0.25:
+            keep[0] = False
+        if ya[-1] - max(ya[-2], ya[-3]) > 0.35 and abs(ya[-2] - ya[-3]) < 0.25:
+            keep[-1] = False
     tc = [ta[k] for k in range(len(active)) if keep[k]]
     yc = [ya[k] for k in range(len(active)) if keep[k]]
     m = len(tc)
@@ -340,8 +353,8 @@ def main():
         stem = os.path.splitext(os.path.basename(path))[0]
         with open(path, "r", encoding="utf-8") as f:
             case = json.load(f)
-        t = [float(x) for x in case["timestamps"]]
-        v = [float(x) for x in case["values"]]
+        t = [float(x) for x in case.get("timestamps", [])]
+        v = [float(x) for x in case.get("values", [])]
         label, onset = classify(t, v)
         if onset is not None:
             onset = min(max(onset, t[0]), t[-1])
